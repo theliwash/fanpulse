@@ -70,7 +70,7 @@ function DashboardContent() {
   const [matches, setMatches] = useState<FootballMatchSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [moodsFailed, setMoodsFailed] = useState(false);
 
   const [sentiments, setSentiments] = useState<Record<string, SentimentResult[]>>({});
   const [analysingIds, setAnalysingIds] = useState<Record<string, boolean>>({});
@@ -80,7 +80,7 @@ function DashboardContent() {
   const [expandedFinishedMatchId, setExpandedFinishedMatchId] = useState<string | null>(null);
 
   const [selectedDate, setSelectedDate] = useState<string | null>(searchParams.get('date'));
-  const [matchTypeFilter, setMatchTypeFilter] = useState<'ALL' | 'LIVE' | 'UPCOMING' | 'RESULTS'>(
+  const [requestedFilter, setMatchTypeFilter] = useState<'ALL' | 'LIVE' | 'UPCOMING' | 'RESULTS'>(
     (searchParams.get('filter') as 'ALL' | 'LIVE' | 'UPCOMING' | 'RESULTS') || 'ALL'
   );
   const [selectedTeam, setSelectedTeam] = useState<string | null>(searchParams.get('team'));
@@ -178,7 +178,6 @@ function DashboardContent() {
       const data: unknown = await res.json();
       if (!Array.isArray(data)) throw new Error("Invalid matches response");
       setMatches(data as FootballMatchSummary[]);
-      setLastUpdated(new Date());
     } catch (err) {
       setMatches([]);
       setError(err instanceof Error ? err.message : String(err));
@@ -189,8 +188,6 @@ function DashboardContent() {
 
   useEffect(() => {
     fetchMatches();
-    const id = setInterval(fetchMatches, 30_000);
-    return () => clearInterval(id);
   }, [fetchMatches]);
 
   const liveStatuses = useMemo(() => new Set(["LIVE", "IN_PLAY", "PAUSED"]), []);
@@ -225,6 +222,14 @@ function DashboardContent() {
     return teamsList.filter((t) => t.toLowerCase().includes(q));
   }, [teamsList, teamSearch]);
 
+  const hasLiveOrUpcoming = useMemo(
+    () => matches.some((m) => liveStatuses.has(m.status) || upcomingStatuses.has(m.status)),
+    [matches, liveStatuses, upcomingStatuses]
+  );
+
+  // Once every match is finished, the page shows results only.
+  const matchTypeFilter = hasLiveOrUpcoming ? requestedFilter : 'RESULTS';
+
   const filteredMatches = useMemo(() => {
     let result = matches;
     if (selectedDate) {
@@ -239,7 +244,7 @@ function DashboardContent() {
       result = result.filter((m) => upcomingStatuses.has(m.status));
     } else if (matchTypeFilter === 'RESULTS') {
       result = result.filter((m) => m.status === 'FINISHED');
-      result = result.sort((a, b) => new Date(b.utcDate).getTime() - new Date(a.utcDate).getTime());
+      result = [...result].sort((a, b) => new Date(b.utcDate).getTime() - new Date(a.utcDate).getTime());
     }
     return result;
   }, [matches, selectedDate, selectedTeam, matchTypeFilter, liveStatuses, upcomingStatuses]);
@@ -275,23 +280,17 @@ function DashboardContent() {
   }, [liveMatches]);
 
   useEffect(() => {
-    const finishedMatches = matches.filter((m) => m.status === 'FINISHED');
-    finishedMatches.forEach((m) => {
-      if (m.homeTeam && m.awayTeam && !finishedSentiments[String(m.id)]) {
-        Promise.all([
-          fetch(`/api/sentiment/nation?nation=${encodeURIComponent(m.homeTeam)}&match_id=${String(m.id)}`).then((r) => r.json()),
-          fetch(`/api/sentiment/nation?nation=${encodeURIComponent(m.awayTeam)}&match_id=${String(m.id)}`).then((r) => r.json()),
-        ])
-          .then(([homeData, awayData]) => {
-            const allSentiments = [...(Array.isArray(homeData) ? homeData : []), ...(Array.isArray(awayData) ? awayData : [])];
-            if (allSentiments.length > 0) {
-              setFinishedSentiments((prev) => ({ ...prev, [String(m.id)]: allSentiments }));
-            }
-          })
-          .catch((err) => console.error(`Failed to fetch sentiment for finished match ${m.id}:`, err));
-      }
-    });
-  }, [matches, finishedSentiments]);
+    fetch('/api/sentiment/latest')
+      .then((res) => {
+        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        return res.json();
+      })
+      .then((data: Record<string, SentimentResult[]>) => setFinishedSentiments(data))
+      .catch((err) => {
+        console.error('Failed to load moods:', err);
+        setMoodsFailed(true);
+      });
+  }, []);
 
   const selectedDateLabel = useMemo(() => {
     if (!selectedDate) return null;
@@ -365,16 +364,6 @@ function DashboardContent() {
       setAnalysingIds((p) => ({ ...p, [String(match.id)]: false }));
     }
   }
-
-  const tournamentStart = useMemo(() => new Date('2026-06-11T00:00:00Z'), []);
-  const tournamentStartLocal = useMemo(() => new Date('2026-06-11T00:00:00'), []);
-  const daysUntil = (() => {
-    const now = new Date();
-    const diff = tournamentStart.getTime() - now.getTime();
-    return Math.ceil(diff / (1000 * 60 * 60 * 24));
-  })();
-  const isToday = localDateKey(new Date()) === '2026-06-11';
-  const hasStarted = new Date() >= tournamentStartLocal && !isToday;
 
   function getMoodStyles(mood: string) {
     const lower = String(mood).toLowerCase();
@@ -461,6 +450,12 @@ function DashboardContent() {
             <div className="text-lg font-bold text-white">
               {m.homeTeam} {m.score.home ?? '—'} - {m.score.away ?? '—'} {m.awayTeam}
             </div>
+            {m.penalties && (
+              <div className="text-xs text-zinc-400 mt-1">
+                {m.penalties.home > m.penalties.away ? m.homeTeam : m.awayTeam} won{' '}
+                {Math.max(m.penalties.home, m.penalties.away)}-{Math.min(m.penalties.home, m.penalties.away)} on penalties
+              </div>
+            )}
           </div>
         )}
 
@@ -506,6 +501,16 @@ function DashboardContent() {
           <div className="mt-4 border-t border-zinc-700 pt-4">
             {finishedSentiments[String(m.id)] ? (
               <div className="space-y-3">
+                <p className="text-xs text-zinc-400">
+                  {m.penalties
+                    ? "The AI's last saved estimate. It was given a score with the penalty goals added, so it may describe more goals than were scored."
+                    : "The AI's last saved estimate. It sometimes worked from an out-of-date score."}
+                </p>
+                {[m.homeTeam, m.awayTeam]
+                  .filter((team) => !finishedSentiments[String(m.id)].some((r) => r.nation === team))
+                  .map((team) => (
+                    <p key={team} className="text-xs text-zinc-400">No usable mood result was saved for {team}.</p>
+                  ))}
                 {finishedSentiments[String(m.id)].map((r) => {
                   const widthPercent = Math.max(0, Math.min(100, (r.sentiment_score + 100) / 2));
                   const styles = getMoodStyles(r.mood_label);
@@ -527,7 +532,11 @@ function DashboardContent() {
                 })}
               </div>
             ) : (
-              <div className="text-xs text-zinc-500">No analysis available for this match</div>
+              <div className="text-xs text-zinc-400">
+                {moodsFailed
+                  ? "Mood results can't be loaded right now."
+                  : 'No usable mood result was saved for this match.'}
+              </div>
             )}
           </div>
         )}
@@ -595,24 +604,14 @@ function DashboardContent() {
             <h1 className="text-2xl font-bold text-white">
               FanPulse<span className="text-emerald-400"> ✦</span>
             </h1>
-            <p className="text-xs text-zinc-500 mt-1">Real-time World Cup 2026 fan sentiment</p>
+            <p className="text-xs text-zinc-500 mt-1">Fan mood at World Cup 2026, inferred by AI from match scores and emoji reactions</p>
             <div className="mt-1 text-xs text-emerald-400">
-              {isToday
-                ? 'Tournament starts today! 🎉'
-                : hasStarted
-                  ? 'World Cup 2026 is live! ⚽'
-                  : `Tournament starts in ${daysUntil} day${daysUntil !== 1 ? 's' : ''}`
-              }
+              World Cup 2026 has finished. This is a completed project.
             </div>
           </div>
-          <div className="mt-4 md:mt-0 text-right">
-            <div className="text-xs text-zinc-500">
-              Last updated: {lastUpdated ? lastUpdated.toLocaleTimeString() : '—'}
-            </div>
-            <button onClick={fetchMatches} className="mt-1 text-xs text-zinc-500 hover:text-white transition-colors">
-              Refresh
-            </button>
-          </div>
+          <p className="mt-4 md:mt-0 md:max-w-xs md:text-right text-xs text-zinc-400">
+            Moods are AI estimates. No fan posts or comments were read.
+          </p>
         </header>
 
         {error && <div className="text-red-400 text-sm mb-4">{error}</div>}
@@ -727,11 +726,10 @@ function DashboardContent() {
             )}
           </div>
 
-          {/* Separator */}
-          <div className="h-6 w-px bg-zinc-700" />
+          {hasLiveOrUpcoming && <div className="h-6 w-px bg-zinc-700" />}
 
           {/* Type pills */}
-          {(['ALL', 'LIVE', 'UPCOMING', 'RESULTS'] as const).map((type) => (
+          {hasLiveOrUpcoming && (['ALL', 'LIVE', 'UPCOMING', 'RESULTS'] as const).map((type) => (
             <button
               key={type}
               onClick={() => updateFilter(type)}
@@ -781,7 +779,7 @@ function DashboardContent() {
             </>
           ) : (
             <>
-              <h2 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-3">Matches</h2>
+              <h2 className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-3">Results</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {loading
                   ? Array.from({ length: 6 }).map((_, i) => <div key={i} className="bg-zinc-900 animate-pulse rounded-xl h-24" />)

@@ -1,4 +1,5 @@
 import { createServerClient } from '@/lib/supabase';
+import { collectionClosed } from '@/lib/collection';
 import { NextRequest, NextResponse } from 'next/server';
 
 interface Goal {
@@ -56,6 +57,9 @@ function safeParseJsonArray(input: string): unknown[] {
 }
 
 export async function POST(request: NextRequest) {
+  const closed = collectionClosed();
+  if (closed) return closed;
+
   try {
     const body = await request.json();
     const { matchId, homeTeam, awayTeam, status, goals = [], userReactions = [], homeScore, awayScore, emojiCounts } = body ?? {};
@@ -196,7 +200,7 @@ export async function POST(request: NextRequest) {
       top_emotion: result.top_emotion,
       key_talking_point: result.key_talking_point,
       comment_count: Array.isArray(userReactions) ? userReactions.length : 0,
-      source: 'reddit',
+      source: 'match-data',
     }));
 
     const { error: insertError } = await supabase.from('sentiment_snapshots').insert(rows);

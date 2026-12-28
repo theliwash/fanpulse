@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { FootballMatchSummary } from "@/lib/football-types";
 import { createServerClient } from "@/lib/supabase";
+import { collectionClosed } from '@/lib/collection';
 
 export const dynamic = 'force-dynamic';
 
@@ -244,7 +245,7 @@ async function analyzeSentiment(payload: unknown) {
       top_emotion: sentiment.top_emotion,
       key_talking_point: sentiment.key_talking_point,
       comment_count: Array.isArray(userReactions) ? userReactions.length : 0,
-      source: 'reddit',
+      source: 'match-data',
     };
   });
 
@@ -324,6 +325,9 @@ async function generatePredictions(matchId: string, homeTeam: string | null, awa
 }
 
 export async function GET() {
+  const closed = collectionClosed();
+  if (closed) return closed;
+
   try {
     const matches = await fetchAllMatches();
     const now = new Date();

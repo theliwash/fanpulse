@@ -32,7 +32,7 @@ type Prediction = {
 
 type ComparisonData = {
   predictions: Prediction[];
-  actuals: Snapshot[];
+  afterMatch: Snapshot[];
 };
 
 export default function NationSentimentClient({ nation }: { nation: string }) {
@@ -45,7 +45,6 @@ export default function NationSentimentClient({ nation }: { nation: string }) {
   const [loading, setLoading] = useState(false);
   const [loadingMatches, setLoadingMatches] = useState(true);
   const [comparisonData, setComparisonData] = useState<ComparisonData | null>(null);
-  const [generatingPrediction, setGeneratingPrediction] = useState(false);
   const positiveColor = '#10b981';
   const negativeColor = '#ef4444';
 
@@ -181,38 +180,6 @@ export default function NationSentimentClient({ nation }: { nation: string }) {
     };
   }, [selectedMatchId]);
 
-  const handleGeneratePrediction = async () => {
-    if (!selectedMatchId) return;
-    const match = matches.find((m) => String(m.id) === String(selectedMatchId));
-    if (!match) return;
-
-    setGeneratingPrediction(true);
-    try {
-      const response = await fetch('/api/predictions/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          matchId: String(selectedMatchId),
-          homeTeam: match.homeTeam,
-          awayTeam: match.awayTeam,
-        }),
-      });
-
-      if (response.ok) {
-        // Reload comparison data
-        const comparisonResp = await fetch(
-          `/api/predictions/compare?match_id=${encodeURIComponent(String(selectedMatchId))}`
-        );
-        const data = await comparisonResp.json();
-        setComparisonData(data);
-      }
-    } catch (err) {
-      console.error('Failed to generate prediction', err);
-    } finally {
-      setGeneratingPrediction(false);
-    }
-  };
-
   const journeyData = useMemo(() => {
     const byMatch = new Map<string, Snapshot[]>();
     for (const s of allSnapshots) {
@@ -282,7 +249,7 @@ export default function NationSentimentClient({ nation }: { nation: string }) {
             {loading ? (
               <div>Loading…</div>
             ) : !timeline || timeline.length === 0 ? (
-              <div className="text-gray-400">No sentiment data for this match yet</div>
+              <div className="text-gray-400">No usable mood result was saved for this match.</div>
             ) : (
               <div>
                 <div className="border border-gray-800 rounded-2xl p-4">
@@ -318,43 +285,35 @@ export default function NationSentimentClient({ nation }: { nation: string }) {
                 </div>
                 </div>
 
-                {/* AI vs Reality Panel - only show when match is finished */}
+                {/* Two AI estimates side by side: before and after the match */}
                 {matchIsFinished && (
                   <div className="mt-6 bg-gradient-to-br from-gray-900 to-gray-800/50 border border-gray-800 rounded-2xl p-4">
-                    <h3 className="text-lg font-semibold text-white mb-4">AI vs Reality</h3>
+                    <h3 className="text-lg font-semibold text-white mb-1">Before and after the match</h3>
+                    <p className="text-gray-400 text-sm mb-4">Both columns are AI estimates. Neither one measures what fans really felt.</p>
                     {!comparisonData?.predictions || comparisonData.predictions.length === 0 ? (
-                      <div>
-                        <div className="text-gray-400 text-sm mb-3">No prediction yet for this match</div>
-                        <button
-                          onClick={handleGeneratePrediction}
-                          disabled={generatingPrediction}
-                          className="bg-blue-600 hover:bg-blue-500 text-white rounded px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50"
-                        >
-                          {generatingPrediction ? 'Generating…' : 'Generate Pre-match Prediction'}
-                        </button>
-                      </div>
+                      <div className="text-gray-400 text-sm">No prediction was made before this match.</div>
                     ) : (
                       <div className="space-y-3">
                         {comparisonData.predictions.map((pred) => {
-                          const actual = comparisonData.actuals?.find((a) => a.nation === pred.nation);
-                          const isCorrect = actual && actual.mood_label === pred.predicted_mood;
-                          const hasActualData = !!actual;
+                          const after = comparisonData.afterMatch?.find((a) => a.nation === pred.nation);
+                          const isSame = after && after.mood_label === pred.predicted_mood;
+                          const hasAfter = !!after;
 
                           return (
                             <div key={pred.nation} className="bg-gray-800 rounded p-3 border border-gray-700">
                               <div className="text-white font-semibold mb-2">{TEAM_FLAGS[pred.nation] ?? ''} {pred.nation}</div>
                               <div className="grid grid-cols-3 gap-2 text-sm">
                                 <div>
-                                  <div className="text-gray-400">AI Predicted</div>
+                                  <div className="text-gray-400">Before the match</div>
                                   <div className="text-white">{pred.predicted_mood}</div>
                                   <div className="text-xs text-gray-500">{pred.predicted_score}</div>
                                   <div className="text-xs text-gray-400 mt-1">{pred.reasoning}</div>
                                 </div>
 
                                 <div className="flex flex-col justify-center items-center">
-                                  {hasActualData ? (
-                                    <div className={`text-xs font-semibold px-2 py-1 rounded ${isCorrect ? 'bg-emerald-900 text-emerald-300' : 'bg-red-900 text-red-300'}`}>
-                                      {isCorrect ? '✓ Correct' : '✗ Wrong'}
+                                  {hasAfter ? (
+                                    <div className={`text-xs font-semibold px-2 py-1 rounded ${isSame ? 'bg-emerald-900 text-emerald-300' : 'bg-gray-700 text-gray-200'}`}>
+                                      {isSame ? 'Same mood' : 'Different mood'}
                                     </div>
                                   ) : (
                                     <div className="text-xs text-gray-500">—</div>
@@ -362,11 +321,11 @@ export default function NationSentimentClient({ nation }: { nation: string }) {
                                 </div>
 
                                 <div>
-                                  <div className="text-gray-400">Actual</div>
-                                  {hasActualData ? (
+                                  <div className="text-gray-400">After the match</div>
+                                  {hasAfter ? (
                                     <>
-                                      <div className="text-white">{actual!.mood_label}</div>
-                                      <div className="text-xs text-gray-500">{actual!.sentiment_score}</div>
+                                      <div className="text-white">{after!.mood_label}</div>
+                                      <div className="text-xs text-gray-500">{after!.sentiment_score}</div>
                                     </>
                                   ) : (
                                     <div className="text-xs text-gray-500">—</div>
@@ -382,41 +341,18 @@ export default function NationSentimentClient({ nation }: { nation: string }) {
                 )}
               </div>
             )}
-
-            {/* Pre-match prediction block - show when match is not finished and no prediction exists */}
-            {!matchIsFinished && selectedMatch && (!comparisonData?.predictions || comparisonData.predictions.length === 0) && (
-              <div className="mt-6 bg-gray-900 border border-gray-800 rounded-2xl p-4">
-                <h3 className="text-lg font-semibold text-white mb-2">AI vs Reality</h3>
-                <p className="text-gray-400 text-sm mb-3">Generate a pre-match prediction before kickoff. After the match, see how the AI compared to reality.</p>
-                <button
-                  onClick={handleGeneratePrediction}
-                  disabled={generatingPrediction}
-                  className="bg-blue-600 hover:bg-blue-500 text-white rounded px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50"
-                >
-                  {generatingPrediction ? 'Generating…' : 'Generate Pre-match Prediction'}
-                </button>
-              </div>
-            )}
-
-            {/* Prediction locked block - show when match is not finished but prediction exists */}
-            {!matchIsFinished && selectedMatch && comparisonData?.predictions && comparisonData.predictions.length > 0 && (
-              <div className="mt-6 bg-gray-900 border border-gray-800 rounded-2xl p-4">
-                <h3 className="text-lg font-semibold text-white mb-2">AI vs Reality</h3>
-                <p className="text-gray-400 text-sm">Prediction locked in. Check back after the match to see how the AI compared to reality.</p>
-              </div>
-            )}
           </div>
         ) : (
           <div>
             {loading ? (
               <div>Loading…</div>
             ) : journeyData.length < 2 ? (
-              <div className="text-gray-400">Check back after more matches are played</div>
+              <div className="text-gray-400">Not enough matches with mood results to show a journey</div>
             ) : (
               <div>
                 <div style={{ width: '100%', height: 360 }}>
                   <ResponsiveContainer>
-                    <BarChart data={journeyData.map((d, i) => ({ name: `Match ${i + 1}`, avg: d.avg, opponent: d.opponent ?? 'Opponent', lastMood: d.lastMood }))}>
+                    <BarChart data={journeyData.map((d) => ({ name: d.opponent ?? 'Opponent', avg: d.avg, opponent: d.opponent ?? 'Opponent', lastMood: d.lastMood }))}>
                       <CartesianGrid stroke="#1f2937" />
                       <XAxis dataKey="name" />
                       <YAxis domain={[-100, 100]} />
@@ -442,7 +378,7 @@ export default function NationSentimentClient({ nation }: { nation: string }) {
                   </ResponsiveContainer>
                 </div>
 
-                <div className="mt-4 text-gray-400">{journeyData.length} matches played, average sentiment: <span className="text-white">{avgTournamentSentiment}</span></div>
+                <div className="mt-4 text-gray-400">{journeyData.length} matches with mood results. Average AI mood score (-100 to 100): <span className="text-white">{avgTournamentSentiment}</span></div>
               </div>
             )}
           </div>

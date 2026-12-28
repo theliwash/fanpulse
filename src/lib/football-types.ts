@@ -4,6 +4,8 @@ export type FootballMatchSummary = {
   awayTeam: string | null;
   status: string;
   score: { home: number | null; away: number | null } | null;
+  /** Shoot-out result, for matches decided on penalties. */
+  penalties?: { home: number; away: number };
   utcDate: string;
 };
 

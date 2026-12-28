@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { collectionClosed } from "@/lib/collection";
 import type { MatchEventsResponse, MatchGoalEvent } from "@/lib/football-types";
 
 const API_BASE = "https://api.football-data.org/v4";
@@ -21,6 +22,9 @@ type FootballDataMatchDetail = {
 };
 
 export async function GET(request: NextRequest) {
+  const closed = collectionClosed();
+  if (closed) return closed;
+
   const matchId = request.nextUrl.searchParams.get("match_id");
 
   if (!matchId?.trim()) {

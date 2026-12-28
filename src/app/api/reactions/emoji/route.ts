@@ -1,4 +1,5 @@
 import { createServerClient } from '@/lib/supabase';
+import { collectionClosed } from '@/lib/collection';
 import { NextRequest, NextResponse } from 'next/server';
 
 type EmojiType = 'fire' | 'shocked' | 'sad' | 'angry' | 'party';
@@ -6,6 +7,9 @@ type EmojiType = 'fire' | 'shocked' | 'sad' | 'angry' | 'party';
 const VALID_EMOJIS = new Set<EmojiType>(['fire', 'shocked', 'sad', 'angry', 'party']);
 
 export async function POST(request: NextRequest) {
+  const closed = collectionClosed();
+  if (closed) return closed;
+
   try {
     const body = await request.json();
     const { matchId, emoji } = body ?? {};
@@ -39,6 +43,9 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  const closed = collectionClosed();
+  if (closed) return closed;
+
   try {
     const matchId = request.nextUrl.searchParams.get('matchId');
 

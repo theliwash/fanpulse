@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase';
+import { collectionClosed } from '@/lib/collection';
 
 type PredictionRequest = {
   matchId: string;
@@ -15,6 +16,9 @@ type PredictionResponse = {
 }[];
 
 export async function POST(request: NextRequest) {
+  const closed = collectionClosed();
+  if (closed) return closed;
+
   try {
     const body: PredictionRequest = await request.json();
     const { matchId, homeTeam, awayTeam } = body;
